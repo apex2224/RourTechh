@@ -32,7 +32,12 @@ import {
   normalizeHeadingAnchors,
   normalizeHtmlHeadingAnchors,
 } from "@/lib/headingIds";
-import { safeImageSource, safeLinkHref, richTextExtensions } from "@/lib/richContent";
+import {
+  getImageAlt,
+  safeImageSource,
+  safeLinkHref,
+  richTextExtensions,
+} from "@/lib/richContent";
 import type { BlogPost } from "@/types";
 
 interface RichBlogEditorProps {
@@ -102,8 +107,11 @@ export default function RichBlogEditor({
   const [linkText, setLinkText] = useState("");
   const [linkError, setLinkError] = useState("");
   const [isImageDialogOpen, setIsImageDialogOpen] = useState(false);
+  const [isEditingImage, setIsEditingImage] = useState(false);
   const [imageUrl, setImageUrl] = useState("");
   const [imageAlt, setImageAlt] = useState("");
+  const [imageLinkHref, setImageLinkHref] = useState("");
+  const [imageLinkSearch, setImageLinkSearch] = useState("");
   const [imageError, setImageError] = useState("");
   const [tocMessage, setTocMessage] = useState("");
   const [isSourceMode, setIsSourceMode] = useState(false);
@@ -146,6 +154,7 @@ export default function RichBlogEditor({
       table: currentEditor?.isActive("table") ?? false,
       codeBlock: currentEditor?.isActive("codeBlock") ?? false,
       link: currentEditor?.isActive("link") ?? false,
+      image: currentEditor?.isActive("image") ?? false,
     }),
   });
 
@@ -168,6 +177,17 @@ export default function RichBlogEditor({
     .filter((post) => post.status === "published")
     .filter((post) => {
       const search = linkSearch.trim().toLowerCase();
+      return (
+        !search ||
+        post.title.toLowerCase().includes(search) ||
+        post.slug.toLowerCase().includes(search)
+      );
+    })
+    .slice(0, 6);
+  const filteredImagePosts = posts
+    .filter((post) => post.status === "published")
+    .filter((post) => {
+      const search = imageLinkSearch.trim().toLowerCase();
       return (
         !search ||
         post.title.toLowerCase().includes(search) ||
@@ -231,6 +251,28 @@ export default function RichBlogEditor({
     setIsLinkDialogOpen(false);
   };
 
+  const openImageDialog = () => {
+    const editingImage = editor.isActive("image");
+    const attributes = editor.getAttributes("image");
+    setIsEditingImage(editingImage);
+    setImageUrl(
+      editingImage && typeof attributes.src === "string"
+        ? attributes.src
+        : "",
+    );
+    setImageAlt(
+      editingImage ? getImageAlt(attributes.alt, attributes.src) : "",
+    );
+    setImageLinkHref(
+      editingImage && typeof attributes.linkHref === "string"
+        ? attributes.linkHref
+        : "",
+    );
+    setImageLinkSearch("");
+    setImageError("");
+    setIsImageDialogOpen(true);
+  };
+
   const addImage = () => {
     if (!imageAlt.trim()) {
       setImageError("Add alternative text to describe this image.");
@@ -243,10 +285,30 @@ export default function RichBlogEditor({
       return;
     }
 
-    editor.chain().focus().setImage({ src, alt: imageAlt.trim() }).run();
+    const rawLinkHref = imageLinkHref.trim();
+    const linkHref = rawLinkHref ? safeLinkHref(rawLinkHref) : null;
+    if (rawLinkHref && !linkHref) {
+      setImageError("Enter a safe HTTP(S) or site-relative image link.");
+      return;
+    }
+
+    const attributes = {
+      src,
+      alt: imageAlt.trim(),
+      linkHref,
+    };
+    const updated = isEditingImage
+      ? editor.chain().focus().updateAttributes("image", attributes).run()
+      : editor.chain().focus().setImage(attributes).run();
+    if (!updated) {
+      setImageError("Select an image in the article before editing it.");
+      return;
+    }
+
     setIsImageDialogOpen(false);
     setImageUrl("");
     setImageAlt("");
+    setImageLinkHref("");
     setImageError("");
   };
 
@@ -567,12 +629,10 @@ export default function RichBlogEditor({
           onClick={insertTableOfContents}
         />
         <ToolbarButton
-          label="Insert image"
+          label="Insert or edit image"
           icon={ImagePlus}
-          onClick={() => {
-            setImageError("");
-            setIsImageDialogOpen(true);
-          }}
+          active={toolbarState.image}
+          onClick={openImageDialog}
         />
         <span className="mx-1 h-6 border-l border-[#E0E0DC]" aria-hidden="true" />
         <ToolbarButton
@@ -789,7 +849,7 @@ export default function RichBlogEditor({
           <div className="w-full max-w-md rounded-xl border border-[#E8E8E8] bg-white p-5 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h3 id="rich-image-title" className="text-base font-bold text-[#111111]">
-                Insert article image
+                {isEditingImage ? "Edit article image" : "Insert article image"}
               </h3>
               <button
                 type="button"
@@ -800,6 +860,10 @@ export default function RichBlogEditor({
                 <X className="h-4 w-4" />
               </button>
             </div>
+            <p className="mb-3 text-xs text-[#666666]">
+              Select an existing image in the article to update its alt text or
+              link; otherwise, this adds a new image.
+            </p>
             <label className="mb-3 block text-xs font-semibold text-[#444444]">
               Image URL
               <input
@@ -820,6 +884,53 @@ export default function RichBlogEditor({
                 className="mt-1 w-full rounded-lg border border-[#E8E8E8] px-3 py-2 text-sm"
               />
             </label>
+            <label className="mt-3 block text-xs font-semibold text-[#444444]">
+              Image link (optional)
+              <input
+                value={imageLinkHref}
+                onChange={(event) => setImageLinkHref(event.target.value)}
+                placeholder="https://example.com or /blog/article-slug"
+                inputMode="url"
+                className="mt-1 w-full rounded-lg border border-[#E8E8E8] px-3 py-2 text-sm"
+              />
+            </label>
+            <div className="mt-3 rounded-lg border border-[#E8E8E8] bg-[#F8F8F6] p-3">
+              <label className="block text-xs font-semibold text-[#444444]">
+                Link to a published article
+                <input
+                  value={imageLinkSearch}
+                  onChange={(event) => setImageLinkSearch(event.target.value)}
+                  placeholder="Search title or slug"
+                  className="mt-1 w-full rounded-lg border border-[#E8E8E8] bg-white px-3 py-2 text-sm"
+                />
+              </label>
+              {filteredImagePosts.length > 0 ? (
+                <ul className="mt-2 max-h-32 divide-y divide-[#E8E8E8] overflow-y-auto">
+                  {filteredImagePosts.map((post) => (
+                    <li key={post.id}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setImageLinkHref(normalizeInternalPostUrl(post.slug))
+                        }
+                        className="w-full rounded-md px-2 py-2 text-left hover:bg-white"
+                      >
+                        <span className="block text-xs font-semibold text-[#222222]">
+                          {post.title}
+                        </span>
+                        <span className="block text-[11px] text-[#777777]">
+                          /blog/{post.slug}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-2 text-xs text-[#777777]">
+                  No published articles match that search.
+                </p>
+              )}
+            </div>
             {imageError && (
               <p role="alert" className="mt-3 text-xs text-red-600">
                 {imageError}
@@ -838,7 +949,7 @@ export default function RichBlogEditor({
                 onClick={addImage}
                 className="rounded-lg bg-[#FF5B4D] px-3 py-2 text-xs font-semibold text-white hover:bg-[#E84E40]"
               >
-                Insert image
+                {isEditingImage ? "Save image" : "Insert image"}
               </button>
             </div>
           </div>
