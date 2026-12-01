@@ -19,6 +19,25 @@ import {
 
 export const lowlight = createLowlight(common);
 
+const BlogImage = Image.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      linkHref: {
+        default: null,
+        parseHTML: (element) =>
+          element.getAttribute("data-link-href") ??
+          element.closest("a")?.getAttribute("href") ??
+          null,
+        renderHTML: (attributes) =>
+          typeof attributes.linkHref === "string"
+            ? { "data-link-href": attributes.linkHref }
+            : {},
+      },
+    };
+  },
+});
+
 const HeadingIdExtension = Extension.create({
   name: "headingId",
 
@@ -104,7 +123,7 @@ export const richTextExtensions: Extensions = [
   }),
   HeadingIdExtension,
   CodeBlockLowlight.configure({ lowlight }),
-  Image.configure({ allowBase64: false }),
+  BlogImage.configure({ allowBase64: false }),
   TableKit.configure({
     table: {
       resizable: true,
@@ -217,6 +236,38 @@ export function safeImageSource(value: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function getImageAlt(
+  alt: unknown,
+  source: unknown,
+): string {
+  if (typeof alt === "string" && alt.trim()) return alt.trim();
+
+  if (typeof source === "string") {
+    try {
+      const path = new URL(source, "https://blog-image.invalid").pathname;
+      const fileName = path.split("/").pop() ?? "";
+      let decodedFileName: string;
+      try {
+        decodedFileName = decodeURIComponent(fileName);
+      } catch {
+        decodedFileName = fileName;
+      }
+      const description = decodedFileName
+        .replace(/\.[^.]+$/, "")
+        .replace(/[-_]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (description && !/^[a-f\d-]{16,}$/i.test(description)) {
+        return description;
+      }
+    } catch {
+      return "Image in blog article";
+    }
+  }
+
+  return "Image in blog article";
 }
 
 function collectText(value: unknown): string[] {

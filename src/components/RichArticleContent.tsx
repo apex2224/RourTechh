@@ -2,7 +2,9 @@
 
 import {
   createElement,
+  useEffect,
   useMemo,
+  useRef,
   type MouseEvent,
   type ReactNode,
 } from "react";
@@ -15,6 +17,7 @@ import {
   isRichDocument,
   lowlight,
   markdownToRichDocument,
+  getImageAlt,
   safeImageSource,
   safeLinkHref,
 } from "@/lib/richContent";
@@ -206,16 +209,42 @@ function renderNode(node: JSONContent, key: string): ReactNode {
           ? safeImageSource(node.attrs.src)
           : null;
       if (!source) return null;
+      const alt = getImageAlt(node.attrs?.alt, source);
+      const linkHref =
+        typeof node.attrs?.linkHref === "string"
+          ? safeLinkHref(node.attrs.linkHref)
+          : null;
+      const isExternal =
+        linkHref !== null &&
+        /^https?:\/\//i.test(linkHref) &&
+        new URL(linkHref).origin !== new URL(SITE_URL).origin;
 
       return (
         <figure key={key} className="my-7">
-          <img
-            src={source}
-            alt={typeof node.attrs?.alt === "string" ? node.attrs.alt : ""}
-            className="mx-auto max-h-[42rem] max-w-full rounded-xl object-contain"
-            loading="lazy"
-            referrerPolicy="no-referrer"
-          />
+          {linkHref ? (
+            <a
+              href={linkHref}
+              target={isExternal ? "_blank" : undefined}
+              rel={isExternal ? "noopener noreferrer" : undefined}
+              className="block"
+            >
+              <img
+                src={source}
+                alt={alt}
+                className="mx-auto max-h-[42rem] max-w-full rounded-xl object-contain"
+                loading="lazy"
+                referrerPolicy="no-referrer"
+              />
+            </a>
+          ) : (
+            <img
+              src={source}
+              alt={alt}
+              className="mx-auto max-h-[42rem] max-w-full rounded-xl object-contain"
+              loading="lazy"
+              referrerPolicy="no-referrer"
+            />
+          )}
         </figure>
       );
     }
@@ -269,7 +298,7 @@ export default function RichArticleContent({
   legacyContent,
   className,
 }: RichArticleContentProps) {
-  const document = useMemo(() => {
+  const richDocument = useMemo(() => {
     if (contentJson !== undefined && contentJson !== null) {
       if (isRichDocument(contentJson)) {
         return ensureHeadingIds(normalizeHeadingAnchors(contentJson));
@@ -278,6 +307,16 @@ export default function RichArticleContent({
     }
     return ensureHeadingIds(markdownToRichDocument(legacyContent));
   }, [contentJson, legacyContent]);
+  const scrollFrame = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (scrollFrame.current !== null) {
+        window.cancelAnimationFrame(scrollFrame.current);
+      }
+    },
+    [],
+  );
 
   const handleFragmentClick = (event: MouseEvent<HTMLDivElement>) => {
     if (!(event.target instanceof Element)) return;
@@ -297,12 +336,68 @@ export default function RichArticleContent({
     if (!target) return;
 
     event.preventDefault();
-    target.scrollIntoView({
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth",
-      block: "start",
-    });
+    let scrollContainer = event.currentTarget.parentElement;
+    while (scrollContainer) {
+      const overflowY = window.getComputedStyle(scrollContainer).overflowY;
+      if (
+        /(auto|scroll|overlay)/.test(overflowY) &&
+        scrollContainer.scrollHeight > scrollContainer.clientHeight
+      ) {
+        break;
+      }
+      scrollContainer = scrollContainer.parentElement;
+    }
+
+    if (!scrollContainer) {
+      const pageScroller = document.scrollingElement;
+      if (!(pageScroller instanceof HTMLElement)) return;
+      scrollContainer = pageScroller;
+    }
+
+    const containerTop =
+      scrollContainer === document.scrollingElement
+        ? 0
+        : scrollContainer.getBoundingClientRect().top;
+    const scrollMarginTop =
+      Number.parseFloat(window.getComputedStyle(target).scrollMarginTop) || 0;
+    const destination = Math.min(
+      scrollContainer.scrollHeight - scrollContainer.clientHeight,
+      Math.max(
+        0,
+        scrollContainer.scrollTop +
+          target.getBoundingClientRect().top -
+          containerTop -
+          scrollMarginTop,
+      ),
+    );
+    if (scrollFrame.current !== null) {
+      window.cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = null;
+    }
+
+    if (
+      document.visibilityState === "hidden" ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      scrollContainer.scrollTop = destination;
+      return;
+    }
+
+    const startPosition = scrollContainer.scrollTop;
+    const startTime = window.performance.now();
+    const duration = 450;
+    const animateScroll = (time: number) => {
+      const progress = Math.min(1, (time - startTime) / duration);
+      const easedProgress = 1 - (1 - progress) ** 3;
+      scrollContainer.scrollTop =
+        startPosition + (destination - startPosition) * easedProgress;
+      if (progress < 1) {
+        scrollFrame.current = window.requestAnimationFrame(animateScroll);
+      } else {
+        scrollFrame.current = null;
+      }
+    };
+    scrollFrame.current = window.requestAnimationFrame(animateScroll);
   };
 
   return (
@@ -310,7 +405,7 @@ export default function RichArticleContent({
       className={["rich-article-content", className].filter(Boolean).join(" ")}
       onClick={handleFragmentClick}
     >
-      {(document.content ?? []).map((node, index) =>
+      {(richDocument.content ?? []).map((node, index) =>
         renderNode(node, `article-node-${index}`),
       )}
     </div>
