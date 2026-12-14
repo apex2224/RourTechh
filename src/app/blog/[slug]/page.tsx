@@ -8,7 +8,12 @@ import {
   SITE_URL,
 } from "@/lib/siteConfig";
 import { serializeStructuredData } from "@/lib/structuredData";
-import { loadPublishedBlogPostBySlug } from "@/lib/serverBlogPosts";
+import {
+  loadPublishedBlogPostBySlug,
+  loadPublishedBlogPostsForServer,
+} from "@/lib/serverBlogPosts";
+import { getHostingerBlogImageId } from "@/lib/blogImageReferences";
+import { getBlogStorageBackend } from "@/lib/blogStorageBackend";
 
 export const dynamic = "force-dynamic";
 interface Props {
@@ -16,6 +21,13 @@ interface Props {
 }
 
 function getBlogPostImageUrl(featuredImage: string): string {
+  const hostingerImageId = getHostingerBlogImageId(featuredImage);
+  if (hostingerImageId) {
+    return absoluteSiteUrl(
+      `/api/v1/blog-images/${encodeURIComponent(hostingerImageId)}`,
+    );
+  }
+
   if (
     !featuredImage ||
     featuredImage.startsWith("firestore-image:")
@@ -29,9 +41,10 @@ function getBlogPostImageUrl(featuredImage: string): string {
 }
 
 async function getPost(slug: string) {
-  const staticPost = initialBlogPosts.find((post) => post.slug === slug);
-
-  if (staticPost) return staticPost;
+  if (getBlogStorageBackend() === "firestore") {
+    const staticPost = initialBlogPosts.find((post) => post.slug === slug);
+    if (staticPost) return staticPost;
+  }
 
   return loadPublishedBlogPostBySlug(slug);
 }
@@ -89,10 +102,18 @@ export default async function BlogPostPage({ params }: Props) {
     notFound();
   }
 
-  const allPosts = [
-    post,
-    ...initialBlogPosts.filter((item) => item.slug !== post.slug),
-  ];
+  const allPosts =
+    getBlogStorageBackend() === "mysql"
+      ? [
+          post,
+          ...(await loadPublishedBlogPostsForServer()).filter(
+            (item) => item.slug !== post.slug,
+          ),
+        ]
+      : [
+          post,
+          ...initialBlogPosts.filter((item) => item.slug !== post.slug),
+        ];
   const imageUrl = getBlogPostImageUrl(post.featuredImage);
   const canonicalUrl = absoluteSiteUrl(`/blog/${post.slug}`);
   const datePublished = Date.parse(post.publishDate);

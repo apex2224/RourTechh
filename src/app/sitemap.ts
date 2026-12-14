@@ -1,5 +1,6 @@
 import type { MetadataRoute } from "next";
 import { absoluteSiteUrl } from "@/lib/siteConfig";
+import { getBlogStorageBackend } from "@/lib/blogStorageBackend";
 
 export const revalidate = 3600;
 
@@ -13,6 +14,17 @@ type FirestoreField = {
 async function listPublishedBlogPosts(): Promise<
   Array<{ slug: string; lastModified?: string }>
 > {
+  if (getBlogStorageBackend() === "mysql") {
+    const { listPublishedBlogSlugs } = await import(
+      "@/lib/server/blogDatabase"
+    );
+    const rows = await listPublishedBlogSlugs();
+    return rows.map(({ slug, lastModified }) => ({
+        slug,
+        ...(lastModified ? { lastModified } : {}),
+    }));
+  }
+
   const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim();
 
   if (!projectId) {

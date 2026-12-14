@@ -4,7 +4,10 @@ import { BlogPost, ServiceItem } from "../types";
 import { servicesData } from "../data/servicesData";
 import { BlogFeaturedImage } from "./BlogFeaturedImage";
 import RichArticleContent from "./RichArticleContent";
-import { getFirestoreBlogImageId } from "@/lib/blogImages";
+import {
+  getFirestoreBlogImageId,
+  getHostingerBlogImageId,
+} from "@/lib/blogImageReferences";
 import { absoluteSiteUrl, SITE_URL, siteConfig } from "@/lib/siteConfig";
 import { serializeStructuredData } from "@/lib/structuredData";
 
@@ -17,6 +20,12 @@ interface ArticleViewProps {
 }
 
 function getPublicBlogImageUrl(imageUrl: string): string {
+  const hostingerImageId = getHostingerBlogImageId(imageUrl);
+  if (hostingerImageId) {
+    return `${SITE_URL}/api/v1/blog-images/${encodeURIComponent(
+      hostingerImageId,
+    )}`;
+  }
   if (!imageUrl || getFirestoreBlogImageId(imageUrl)) return "";
 
   try {

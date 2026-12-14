@@ -1,5 +1,6 @@
 import { BlogPost } from "@/types";
 import { sortBlogPostsNewestFirst } from "@/lib/blogOrdering";
+import { getBlogStorageBackend } from "@/lib/blogStorageBackend";
 
 const DATABASE_ID = "default";
 const PUBLISHED_POSTS_LIMIT = 1000;
@@ -101,6 +102,16 @@ function normalizeBlogPost(
 }
 
 export async function listPublishedBlogPostSlugs(): Promise<string[]> {
+    if (getBlogStorageBackend() === "mysql") {
+        const { listPublishedBlogSlugs } = await import(
+            "@/lib/server/blogDatabase"
+        );
+        const rows = await listPublishedBlogSlugs();
+        return rows.flatMap(({ slug }) =>
+            /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ? [slug] : [],
+        );
+    }
+
     const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim();
 
     if (!projectId) {
@@ -168,6 +179,14 @@ export async function listPublishedBlogPostSlugs(): Promise<string[]> {
 export async function loadPublishedBlogPostsForServer(
     limit = PUBLISHED_POSTS_LIMIT,
 ): Promise<BlogPost[]> {
+    if (getBlogStorageBackend() === "mysql") {
+        const { listBlogArticles } = await import(
+            "@/lib/server/blogDatabase"
+        );
+        const articles = await listBlogArticles(true, limit);
+        return sortBlogPostsNewestFirst(articles);
+    }
+
     const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim();
 
     if (!projectId) {
@@ -261,6 +280,13 @@ export async function loadPublishedBlogPostsForServer(
 export async function loadPublishedBlogPostBySlug(
     slug: string,
 ): Promise<BlogPost | null> {
+    if (getBlogStorageBackend() === "mysql") {
+        const { getPublishedBlogArticleBySlug } = await import(
+            "@/lib/server/blogDatabase"
+        );
+        return getPublishedBlogArticleBySlug(slug);
+    }
+
     const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim();
 
     if (!projectId) {

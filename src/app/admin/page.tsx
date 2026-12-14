@@ -18,6 +18,11 @@ import { auth, db } from "@/lib/firebase";
 import { BlogImageUpdates } from "@/lib/blogImages";
 import { BlogPost } from "@/types";
 import { getErrorCode } from "@/lib/errorCode";
+import { getBlogStorageBackend } from "@/lib/blogStorageBackend";
+import {
+  loadAdminBlogArticles,
+  saveAdminBlogChanges,
+} from "@/lib/blogApiClient";
 
 function logArticleLoadError(
   error: unknown,
@@ -100,8 +105,10 @@ export default function AdminPage() {
       setArticlesLoading(true);
       setLoadError("");
       let operation = "verify authenticated admin session";
+      let storageBackend: ReturnType<typeof getBlogStorageBackend> | null = null;
 
       try {
+        storageBackend = getBlogStorageBackend();
         const authenticatedUser = auth.currentUser;
         if (
           !authenticatedUser ||
@@ -125,35 +132,58 @@ export default function AdminPage() {
           );
         }
 
-        operation = "read cmsMetadata/blog";
-        const metadataRef = doc(db, "cmsMetadata", "blog");
-        const metadata = await getDoc(metadataRef);
-        operation = "list articles for authorized admin";
-        let articles = await getDocs(collection(db, "articles"));
+        if (storageBackend === "mysql") {
+          operation = "list articles from Hostinger MySQL";
+          const articles = await loadAdminBlogArticles();
+          if (!cancelled) setPosts(articles);
+        } else {
+          operation = "read cmsMetadata/blog";
+          const metadataRef = doc(db, "cmsMetadata", "blog");
+          const metadata = await getDoc(metadataRef);
+          operation = "list articles for authorized admin";
+          let articles = await getDocs(collection(db, "articles"));
 
-        if (metadata.data()?.initialized !== true) {
-          operation = "initialize CMS articles and metadata";
-          const batch = writeBatch(db);
-          const existingIds = new Set(articles.docs.map((article) => article.id));
+          if (metadata.data()?.initialized !== true) {
+            operation = "initialize CMS articles and metadata";
+            const batch = writeBatch(db);
+            const existingIds = new Set(
+              articles.docs.map((article) => article.id),
+            );
 
-          initialBlogPosts.forEach((post) => {
-            if (!existingIds.has(post.id)) {
-              batch.set(doc(db, "articles", post.id), post);
-            }
-          });
-          batch.set(metadataRef, { initialized: true });
-          await batch.commit();
-          operation = "reload articles for authorized admin";
-          articles = await getDocs(collection(db, "articles"));
-        }
+            initialBlogPosts.forEach((post) => {
+              if (!existingIds.has(post.id)) {
+                batch.set(doc(db, "articles", post.id), post);
+              }
+            });
+            batch.set(metadataRef, { initialized: true });
+            await batch.commit();
+            operation = "reload articles for authorized admin";
+            articles = await getDocs(collection(db, "articles"));
+          }
 
-        if (!cancelled) {
-          setPosts(articles.docs.map((article) => article.data() as BlogPost));
+          if (!cancelled) {
+            setPosts(articles.docs.map((article) => article.data() as BlogPost));
+          }
         }
       } catch (error) {
-        logArticleLoadError(error, operation);
+        if (storageBackend === "mysql") {
+          console.error("[CMS] Hostinger blog article operation failed", {
+            operation,
+            error,
+          });
+        } else if (storageBackend === "firestore") {
+          logArticleLoadError(error, operation);
+        } else {
+          console.error("[CMS] Blog storage backend configuration failed", error);
+        }
         if (!cancelled) {
-          setLoadError(getArticleLoadErrorMessage(error));
+          setLoadError(
+            storageBackend === "mysql"
+              ? "Could not load CMS articles from Hostinger. Check the blog database/API configuration."
+              : storageBackend === "firestore"
+                ? getArticleLoadErrorMessage(error)
+                : "The blog storage backend is misconfigured. Check the server environment.",
+          );
         }
       } finally {
         if (!cancelled) setArticlesLoading(false);
@@ -176,22 +206,36 @@ export default function AdminPage() {
 
     const previousPostsById = new Map(posts.map((post) => [post.id, post]));
     const nextPostIds = new Set(nextPosts.map((post) => post.id));
+    const changedPosts = nextPosts.filter(
+      (post) =>
+        JSON.stringify(previousPostsById.get(post.id)) !==
+        JSON.stringify(post),
+    );
+    const deletedIds = posts
+      .filter((post) => !nextPostIds.has(post.id))
+      .map((post) => post.id);
+
+    if (getBlogStorageBackend() === "mysql") {
+      await saveAdminBlogChanges(
+        changedPosts,
+        deletedIds,
+        imageUpdates ?? {},
+      );
+      setPosts(nextPosts);
+      return;
+    }
+
     const batch = writeBatch(db);
     let hasChanges = false;
 
-    nextPosts.forEach((post) => {
-      const previousPost = previousPostsById.get(post.id);
-      if (JSON.stringify(previousPost) !== JSON.stringify(post)) {
-        batch.set(doc(db, "articles", post.id), post);
-        hasChanges = true;
-      }
+    changedPosts.forEach((post) => {
+      batch.set(doc(db, "articles", post.id), post);
+      hasChanges = true;
     });
 
-    posts.forEach((post) => {
-      if (!nextPostIds.has(post.id)) {
-        batch.delete(doc(db, "articles", post.id));
-        hasChanges = true;
-      }
+    deletedIds.forEach((id) => {
+      batch.delete(doc(db, "articles", id));
+      hasChanges = true;
     });
 
     Object.entries(imageUpdates ?? {}).forEach(([articleId, image]) => {

@@ -3,6 +3,8 @@ import Image from "next/image";
 import { Image as ImageIcon } from "lucide-react";
 import {
   getFirestoreBlogImageId,
+  getHostingerBlogImageId,
+  loadHostingerBlogImage,
   loadFirestoreBlogImage,
 } from "@/lib/blogImages";
 
@@ -21,11 +23,13 @@ interface ImageState {
 
 function getInitialImageState(imageUrl?: string | null): ImageState {
   const source = imageUrl || null;
-  const isFirestoreImage = source ? getFirestoreBlogImageId(source) : null;
+  const isStoredImage = source
+    ? getFirestoreBlogImageId(source) || getHostingerBlogImageId(source)
+    : null;
 
   return {
     source,
-    resolvedUrl: source && !isFirestoreImage ? source : null,
+    resolvedUrl: source && !isStoredImage ? source : null,
     status: source ? "loading" : "error",
   };
 }
@@ -38,6 +42,7 @@ export const BlogFeaturedImage: React.FC<BlogFeaturedImageProps> = ({
 }) => {
   const source = imageUrl || null;
   const firestoreImageId = source ? getFirestoreBlogImageId(source) : null;
+  const hostingerImageId = source ? getHostingerBlogImageId(source) : null;
   const [imageState, setImageState] = useState<ImageState>(() =>
     getInitialImageState(imageUrl),
   );
@@ -50,19 +55,23 @@ export const BlogFeaturedImage: React.FC<BlogFeaturedImageProps> = ({
     !source || (isCurrentSource && imageState.status === "error");
   const isRemoteImage =
     resolvedImageUrl?.startsWith("https://") ||
-    resolvedImageUrl?.startsWith("http://");
+    resolvedImageUrl?.startsWith("http://") ||
+    resolvedImageUrl?.startsWith("blob:") ||
+    resolvedImageUrl?.startsWith("/api/");
 
   useEffect(() => {
     let cancelled = false;
     let observer: IntersectionObserver | null = null;
+    let objectUrl: string | null = null;
 
     setImageState({
       source,
-      resolvedUrl: source && !firestoreImageId ? source : null,
+      resolvedUrl:
+        source && !firestoreImageId && !hostingerImageId ? source : null,
       status: source ? "loading" : "error",
     });
 
-    if (!source || !firestoreImageId) {
+    if (!source || (!firestoreImageId && !hostingerImageId)) {
       return () => {
         cancelled = true;
       };
@@ -70,6 +79,24 @@ export const BlogFeaturedImage: React.FC<BlogFeaturedImageProps> = ({
 
     const loadImage = async () => {
       try {
+        if (hostingerImageId) {
+          const image = await loadHostingerBlogImage(hostingerImageId);
+          if (cancelled) return;
+          if (!image) {
+            setImageState({ source, resolvedUrl: null, status: "error" });
+            return;
+          }
+
+          objectUrl = URL.createObjectURL(image);
+          setImageState({
+            source,
+            resolvedUrl: objectUrl,
+            status: "loading",
+          });
+          return;
+        }
+
+        if (!firestoreImageId) return;
         const dataUrl = await loadFirestoreBlogImage(firestoreImageId);
         if (cancelled) return;
 
@@ -104,8 +131,9 @@ export const BlogFeaturedImage: React.FC<BlogFeaturedImageProps> = ({
     return () => {
       cancelled = true;
       observer?.disconnect();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [source, firestoreImageId]);
+  }, [source, firestoreImageId, hostingerImageId]);
 
   const handleImageLoad = () => {
     setImageState((current) =>

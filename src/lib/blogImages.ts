@@ -1,11 +1,32 @@
 import { doc, getDoc } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { auth, db } from "@/lib/firebase";
+import {
+  BLOG_IMAGE_CONTENT_TYPE,
+  BLOG_IMAGE_MAX_BASE64_CHARACTERS,
+  BLOG_IMAGE_MAX_BYTES,
+} from "@/lib/blogImageConstants";
+import {
+  getBlogImageId,
+  getFirestoreBlogImageId,
+  getFirestoreBlogImageUrl,
+  getHostingerBlogImageId,
+  getHostingerBlogImageUrl,
+} from "@/lib/blogImageReferences";
 
-export const BLOG_IMAGE_MAX_BYTES = 600 * 1024;
-export const BLOG_IMAGE_MAX_BASE64_CHARACTERS =
-  Math.ceil(BLOG_IMAGE_MAX_BYTES / 3) * 4;
-export const FIRESTORE_BLOG_IMAGE_PREFIX = "firestore-image:";
-export const BLOG_IMAGE_CONTENT_TYPE = "image/webp";
+export {
+  BLOG_IMAGE_CONTENT_TYPE,
+  BLOG_IMAGE_MAX_BASE64_CHARACTERS,
+  BLOG_IMAGE_MAX_BYTES,
+  FIRESTORE_BLOG_IMAGE_PREFIX,
+  HOSTINGER_BLOG_IMAGE_PREFIX,
+} from "@/lib/blogImageConstants";
+export {
+  getBlogImageId,
+  getFirestoreBlogImageId,
+  getFirestoreBlogImageUrl,
+  getHostingerBlogImageId,
+  getHostingerBlogImageUrl,
+} from "@/lib/blogImageReferences";
 
 export interface PreparedBlogImage {
   imageData: string;
@@ -16,16 +37,52 @@ export interface PreparedBlogImage {
 export type BlogImageUpdates = Record<string, PreparedBlogImage | null>;
 
 const pendingBlogImageLoads = new Map<string, Promise<string | null>>();
+const pendingHostingerImageLoads = new Map<string, Promise<Blob | null>>();
 
-export function getFirestoreBlogImageId(imageUrl: string): string | null {
-  if (!imageUrl.startsWith(FIRESTORE_BLOG_IMAGE_PREFIX)) return null;
+export async function loadHostingerBlogImage(
+  imageId: string,
+): Promise<Blob | null> {
+  const pendingLoad = pendingHostingerImageLoads.get(imageId);
+  if (pendingLoad) return pendingLoad;
 
-  const imageId = imageUrl.slice(FIRESTORE_BLOG_IMAGE_PREFIX.length);
-  return /^[A-Za-z0-9_-]{1,128}$/.test(imageId) ? imageId : null;
-}
+  const imageLoad = (async () => {
+    const token = await auth.currentUser?.getIdToken();
+    const response = await fetch(
+      `/api/v1/blog-images/${encodeURIComponent(imageId)}`,
+      {
+        cache: "no-store",
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      },
+    );
 
-export function getFirestoreBlogImageUrl(imageId: string): string {
-  return `${FIRESTORE_BLOG_IMAGE_PREFIX}${imageId}`;
+    if (response.status === 404) return null;
+    if (!response.ok) {
+      throw new Error(
+        `Hostinger blog image request failed (${response.status}).`,
+      );
+    }
+
+    const contentType = response.headers.get("content-type");
+    const image = await response.blob();
+    if (
+      contentType !== BLOG_IMAGE_CONTENT_TYPE ||
+      image.size <= 0 ||
+      image.size > BLOG_IMAGE_MAX_BYTES
+    ) {
+      throw new Error("Hostinger returned a blog image with an invalid format.");
+    }
+
+    return image;
+  })();
+  pendingHostingerImageLoads.set(imageId, imageLoad);
+
+  try {
+    return await imageLoad;
+  } finally {
+    if (pendingHostingerImageLoads.get(imageId) === imageLoad) {
+      pendingHostingerImageLoads.delete(imageId);
+    }
+  }
 }
 
 export async function loadFirestoreBlogImage(

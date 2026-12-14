@@ -5,6 +5,7 @@ import { absoluteSiteUrl, SITE_URL } from "@/lib/siteConfig";
 import { serializeStructuredData } from "@/lib/structuredData";
 import { sortBlogPostsNewestFirst } from "@/lib/blogOrdering";
 import { loadPublishedBlogPostsForServer } from "@/lib/serverBlogPosts";
+import { getBlogStorageBackend } from "@/lib/blogStorageBackend";
 import { getPageH1, getPageMetadata, getPageSeo } from "@/lib/serverPageSeo";
 
 export const dynamic = "force-dynamic";
@@ -41,15 +42,17 @@ export default async function BlogListingPage() {
     loadPublishedBlogPostsForServer(),
     getPageSeo("blog"),
   ]);
-  const postsBySlug = new Map(
-    initialBlogPosts
-      .filter((post) => post.status === "published")
-      .map((post) => [post.slug, post]),
-  );
-  serverPosts.forEach((post) => postsBySlug.set(post.slug, post));
-  const publishedPosts = sortBlogPostsNewestFirst(
-    Array.from(postsBySlug.values()),
-  );
+  let publishedPosts = serverPosts;
+  if (getBlogStorageBackend() === "firestore") {
+    const postsBySlug = new Map(
+      initialBlogPosts
+        .filter((post) => post.status === "published")
+        .map((post) => [post.slug, post]),
+    );
+    serverPosts.forEach((post) => postsBySlug.set(post.slug, post));
+    publishedPosts = Array.from(postsBySlug.values());
+  }
+  publishedPosts = sortBlogPostsNewestFirst(publishedPosts);
 
   const jsonLdBlog = {
     "@context": "https://schema.org",

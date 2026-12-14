@@ -7,6 +7,8 @@ import {
 import { BlogPost } from "@/types";
 import { db, hasFirestoreConfig } from "@/lib/firebase";
 import { sortBlogPostsNewestFirst } from "@/lib/blogOrdering";
+import { getBlogStorageBackend } from "@/lib/blogStorageBackend";
+import { loadHostingerPublishedArticles } from "@/lib/blogApiClient";
 
 function isExpectedAbort(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -20,6 +22,10 @@ function isExpectedAbort(error: unknown): boolean {
 }
 
 export async function loadPublishedBlogPosts(): Promise<BlogPost[] | null> {
+  if (getBlogStorageBackend() === "mysql") {
+    return sortBlogPostsNewestFirst(await loadHostingerPublishedArticles());
+  }
+
   if (!hasFirestoreConfig) return null;
 
   try {

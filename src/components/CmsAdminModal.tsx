@@ -24,11 +24,15 @@ import RichBlogEditor from "@/components/RichBlogEditor";
 import RichArticleContent from "@/components/RichArticleContent";
 import { PageSeoPanel } from "@/components/PageSeoPanel";
 import {
-  getFirestoreBlogImageId,
-  getFirestoreBlogImageUrl,
+  getBlogImageId,
   prepareBlogImage,
   BlogImageUpdates,
 } from "@/lib/blogImages";
+import {
+  getFirestoreBlogImageUrl,
+  getHostingerBlogImageUrl,
+} from "@/lib/blogImageReferences";
+import { getBlogStorageBackend } from "@/lib/blogStorageBackend";
 import { SITE_URL } from "@/lib/siteConfig";
 import { initialBlogPosts } from "@/data/blogData";
 import { getErrorCode } from "@/lib/errorCode";
@@ -81,24 +85,36 @@ function getArticleSaveErrorMessage(error: unknown): string {
   const code = getErrorCode(error);
 
   if (code === "permission-denied") {
-    return "Firestore denied this save (permission-denied). Check that the signed-in admin UID is authorized and that the current Firestore rules are deployed to the same Firebase project.";
+    return "The blog database denied this save. Verify the signed-in admin account and server authorization.";
   }
 
   if (code === "invalid-argument") {
-    return "Firestore rejected the article data (invalid-argument). Check the article fields and content limits, then try again.";
+    return "The blog database rejected the article data. Check the article fields and content limits, then try again.";
   }
 
   if (code === "unavailable") {
-    return "Firestore is temporarily unreachable (unavailable). Check your connection and try again.";
+    return "The blog database is temporarily unreachable. Check your connection and try again.";
   }
 
   if (code === "failed-precondition") {
-    return "Firestore could not complete the save (failed-precondition). Check the browser console for the operation details.";
+    return "The blog database could not complete the save. Check the browser console for details.";
   }
 
   return code
-    ? `Could not save the article to Firestore (${code}). Check the browser console for details.`
-    : "Could not save the article to Firestore. Check the browser console for details.";
+    ? `Could not save the article (${code}). Check the browser console for details.`
+    : "Could not save the article. Check the browser console for details.";
+}
+
+function getBlogSaveErrorMessage(error: unknown, fallback: string): string {
+  if (
+    getBlogStorageBackend() === "mysql" &&
+    error instanceof Error &&
+    error.message
+  ) {
+    return error.message;
+  }
+
+  return fallback;
 }
 
 export const CmsAdminModal: React.FC<CmsAdminModalProps> = ({
@@ -716,11 +732,12 @@ export const CmsAdminModal: React.FC<CmsAdminModalProps> = ({
           );
           return;
         }
-        savedImageUrl = getFirestoreBlogImageUrl(postId);
+        savedImageUrl =
+          getBlogStorageBackend() === "mysql"
+            ? getHostingerBlogImageUrl(postId)
+            : getFirestoreBlogImageUrl(postId);
       } else if (editingPost && imageUrl !== editingPost.featuredImage) {
-        const previousImageId = getFirestoreBlogImageId(
-          editingPost.featuredImage,
-        );
+        const previousImageId = getBlogImageId(editingPost.featuredImage);
         if (previousImageId) imageUpdates = { [previousImageId]: null };
       }
 
@@ -737,8 +754,10 @@ export const CmsAdminModal: React.FC<CmsAdminModalProps> = ({
       setEditingPost(null);
       setIsCreating(false);
     } catch (error) {
-      console.error("Failed to save article to Firestore:", error);
-      setArticlesError(getArticleSaveErrorMessage(error));
+      console.error("Failed to save blog article:", error);
+      setArticlesError(
+        getBlogSaveErrorMessage(error, getArticleSaveErrorMessage(error)),
+      );
     } finally {
       setIsSavingArticle(false);
     }
@@ -765,7 +784,10 @@ export const CmsAdminModal: React.FC<CmsAdminModalProps> = ({
     } catch (error) {
       console.error("Failed to update article visibility:", error);
       setArticlesError(
-        "Could not update article visibility. Verify the authorized admin account and Firestore rules, then try again.",
+        getBlogSaveErrorMessage(
+          error,
+          "Could not update article visibility. Verify the authorized admin account and Firestore rules, then try again.",
+        ),
       );
     }
   };
@@ -778,7 +800,7 @@ export const CmsAdminModal: React.FC<CmsAdminModalProps> = ({
     const nextPosts = posts.filter(
       (post) => post.id !== postPendingDelete.id,
     );
-    const imageId = getFirestoreBlogImageId(postPendingDelete.featuredImage);
+    const imageId = getBlogImageId(postPendingDelete.featuredImage);
 
     try {
       await onUpdatePosts(
@@ -788,8 +810,13 @@ export const CmsAdminModal: React.FC<CmsAdminModalProps> = ({
       if (editingPost?.id === postPendingDelete.id) setEditingPost(null);
       setPostPendingDelete(null);
     } catch (error) {
-      console.error("Failed to delete article from Firestore:", error);
-      setDeleteError("Could not delete the article. Please try again.");
+      console.error("Failed to delete blog article:", error);
+      setDeleteError(
+        getBlogSaveErrorMessage(
+          error,
+          "Could not delete the article. Please try again.",
+        ),
+      );
     } finally {
       setIsDeletingPost(false);
     }
