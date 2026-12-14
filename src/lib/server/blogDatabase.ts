@@ -131,7 +131,7 @@ function rowToBlogPost(row: ArticleRow): BlogPost {
     category: row.category,
     tags: parseJsonField<string[]>("tags_json", row.tags_json),
     author: parseJsonField<BlogPost["author"]>("author_json", row.author_json),
-    featuredImage: row.featured_image,
+    featuredImage: toHostingerBlogImageUrl(row.featured_image),
     publishDate: row.publish_date,
     readTime: row.read_time,
     excerpt: row.excerpt,

@@ -25,11 +25,13 @@ import RichArticleContent from "@/components/RichArticleContent";
 import { PageSeoPanel } from "@/components/PageSeoPanel";
 import {
   getBlogImageId,
+  loadHostingerBlogImage,
   prepareBlogImage,
   BlogImageUpdates,
 } from "@/lib/blogImages";
 import {
   getFirestoreBlogImageUrl,
+  getHostingerBlogImageId,
   getHostingerBlogImageUrl,
 } from "@/lib/blogImageReferences";
 import { getBlogStorageBackend } from "@/lib/blogStorageBackend";
@@ -183,6 +185,7 @@ export const CmsAdminModal: React.FC<CmsAdminModalProps> = ({
   >(null);
   const featuredImageInputRef = useRef<HTMLInputElement>(null);
   const [featuredImageError, setFeaturedImageError] = useState("");
+  const [imageUrlCopied, setImageUrlCopied] = useState(false);
   const [isSavingArticle, setIsSavingArticle] = useState(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [previewPostOverride, setPreviewPostOverride] =
@@ -504,6 +507,7 @@ export const CmsAdminModal: React.FC<CmsAdminModalProps> = ({
 
     setFeaturedImage("");
     setSelectedImageFile(null);
+    setImageUrlCopied(false);
     if (featuredImageInputRef.current) featuredImageInputRef.current.value = "";
     setFeaturedImageError("");
 
@@ -546,6 +550,7 @@ export const CmsAdminModal: React.FC<CmsAdminModalProps> = ({
 
     setFeaturedImage(p.featuredImage || "");
     setSelectedImageFile(null);
+    setImageUrlCopied(false);
     if (featuredImageInputRef.current) featuredImageInputRef.current.value = "";
     setFeaturedImageError("");
 
@@ -736,9 +741,25 @@ export const CmsAdminModal: React.FC<CmsAdminModalProps> = ({
           getBlogStorageBackend() === "mysql"
             ? getHostingerBlogImageUrl(postId)
             : getFirestoreBlogImageUrl(postId);
-      } else if (editingPost && imageUrl !== editingPost.featuredImage) {
-        const previousImageId = getBlogImageId(editingPost.featuredImage);
-        if (previousImageId) imageUpdates = { [previousImageId]: null };
+      } else if (getBlogStorageBackend() === "mysql") {
+        const reusedImageId = getHostingerBlogImageId(imageUrl);
+        if (reusedImageId && reusedImageId !== postId) {
+          const image = await loadHostingerBlogImage(reusedImageId);
+          if (!image) {
+            throw new Error("The selected saved image is no longer available.");
+          }
+
+          imageUpdates = {
+            [postId]: await prepareBlogImage(
+              new File([image], "reused-blog-image.webp", {
+                type: "image/webp",
+              }),
+            ),
+          };
+          savedImageUrl = getHostingerBlogImageUrl(postId);
+        } else if (reusedImageId) {
+          savedImageUrl = getHostingerBlogImageUrl(reusedImageId);
+        }
       }
 
       const updatedPost = createPostFromForm(savedImageUrl, postId);
@@ -748,6 +769,7 @@ export const CmsAdminModal: React.FC<CmsAdminModalProps> = ({
 
       await onUpdatePosts(nextPosts, imageUpdates);
       setFeaturedImage(savedImageUrl);
+      setImageUrlCopied(false);
       setSelectedImageFile(null);
       if (featuredImageInputRef.current)
         featuredImageInputRef.current.value = "";
@@ -1328,7 +1350,9 @@ Sitemap: ${SITE_URL}/sitemap.xml
                         Choose a JPG, JPEG, PNG, or WebP image up to 5 MB, or
                         paste an HTTP(S) image URL. Selected images are
                         compressed and stored in the blog database, not a
-                        separate image-storage service.
+                        separate image-storage service. Saved images get a
+                        reusable URL; pasting one into another article makes
+                        an independent copy.
                       </p>
                     </div>
 
@@ -1356,6 +1380,7 @@ Sitemap: ${SITE_URL}/sitemap.xml
                         maxLength={2048}
                         onChange={(event) => {
                           setFeaturedImage(event.target.value);
+                          setImageUrlCopied(false);
                           setSelectedImageFile(null);
                           if (featuredImageInputRef.current)
                             featuredImageInputRef.current.value = "";
@@ -1364,6 +1389,38 @@ Sitemap: ${SITE_URL}/sitemap.xml
                         placeholder="https://example.com/image.jpg"
                         className="w-full rounded-lg border border-[#E8E8E8] bg-white px-3 py-2 text-sm"
                       />
+                      {getHostingerBlogImageId(featuredImage) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const clipboard = navigator.clipboard;
+                            if (!clipboard) {
+                              setFeaturedImageError(
+                                "Clipboard access is unavailable. Select and copy the image URL from the field above.",
+                              );
+                              return;
+                            }
+
+                            void clipboard
+                              .writeText(featuredImage)
+                              .then(() => setImageUrlCopied(true))
+                              .catch((error: unknown) => {
+                                console.error(
+                                  "Could not copy the saved blog image URL:",
+                                  error,
+                                );
+                                setFeaturedImageError(
+                                  "Could not copy the image URL. Select and copy it from the field above.",
+                                );
+                              });
+                          }}
+                          className="mt-2 text-xs font-semibold text-[#333333] underline"
+                        >
+                          {imageUrlCopied
+                            ? "Image URL copied"
+                            : "Copy reusable image URL"}
+                        </button>
+                      )}
                     </div>
 
                     <BlogFeaturedImage
