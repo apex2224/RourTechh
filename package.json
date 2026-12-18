@@ -19,11 +19,12 @@
     "@tiptap/starter-kit": "^3.32.0",
     "firebase": "^13.0.0",
     "firebase-admin": "^14.6.0",
+    "highlight.js": "^11.11.2",
     "lowlight": "3.3.0",
     "lucide-react": "^1.59.0",
     "motion": "^14.4.0",
     "mysql2": "^3.26.6",
-    "next": "16.4.6",
+    "next": "16.5.2",
     "react": "^19",
     "react-dom": "^19"
   },
